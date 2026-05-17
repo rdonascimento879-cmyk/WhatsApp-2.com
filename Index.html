@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jogo com Isolamento de Voz Real</title>
+    <script src="https://unpkg.com/peerjs@1.5.2/dist/peerjs.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', sans-serif; }
+        body { background: #121212; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 100vh; padding: 20px; }
+        
+        .conexao-box { background: #1e1e1e; padding: 20px; border-radius: 10px; width: 100%; max-width: 900px; text-align: center; border: 2px solid #00ff88; margin-bottom: 20px; }
+        .status { color: #00ff88; font-weight: bold; margin: 10px 0; }
+        input { padding: 10px; border: none; border-radius: 5px; width: 40%; margin-right: 10px; outline: none; font-size: 16px; background: #333; color: #fff; }
+        button { padding: 10px 20px; border: none; background: #00ff88; color: #000; font-weight: bold; border-radius: 5px; cursor: pointer; font-size: 16px; transition: 0.2s; }
+        button:hover { background: #00cc6e; }
+        
+        .btn-call { background: #0077ff; color: #fff; margin-top: 10px; display: none; }
+        .btn-call.call-active { background: #ff3333; }
+
+        .video-container { display: flex; gap: 15px; justify-content: center; margin-top: 15px; width: 100%; }
+        .video-box { width: 200px; height: 150px; background: #000; border-radius: 8px; border: 2px solid #555; overflow: hidden; position: relative; display: none; }
+        .video-box video { width: 100%; height: 100%; object-fit: cover; }
+        .video-label { position: absolute; bottom: 5px; left: 5px; background: rgba(0,0,0,0.6); padding: 2px 6px; border-radius: 4px; font-size: 11px; }
+
+        .game-layout { display: flex; gap: 20px; width: 100%; max-width: 900px; height: 380px; }
+        .tela-jogo { flex: 1; background: #2a2a2a; border-radius: 10px; position: relative; border: 2px solid #555; overflow: hidden; }
+        .player { width: 40px; height: 40px; position: absolute; border-radius: 8px; font-weight: bold; display: flex; align-items: center; justify-content: center; font-size: 12px; transition: 0.1s linear; }
+        #meuPlayer { background: #00ff88; color: #000; left: 50px; top: 160px; }
+        #playerAmigo { background: #ff0055; color: #fff; left: 350px; top: 160px; display: none; }
+
+        .chat-box { width: 320px; background: #1e1e1e; border-radius: 10px; border: 2px solid #555; display: flex; flex-direction: column; }
+        .messages { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+        .msg { padding: 8px 12px; border-radius: 5px; max-width: 85%; word-wrap: break-word; }
+        .msg.me { background: #00ff88; color: #000; align-self: flex-end; }
+        .msg.other { background: #333; color: #fff; align-self: flex-start; }
+        
+        .chat-input-area { padding: 10px; display: flex; background: #252525; border-bottom-left-radius: 10px; border-bottom-right-radius: 10px; }
+        .chat-input-area input { flex: 1; padding: 8px; font-size: 14px; }
+        .controles { margin-top: 15px; display: flex; gap: 10px; }
+    </style>
+</head>
+<body>
+
+    <div class="conexao-box">
+        <h2>Jogo Online com Isolamento de Voz Ativo 🎙️🤫</h2>
+        <p style="margin-top: 5px; color: #aaa;">Seu ID: <span id="meuId" style="color: #00ff88; font-weight: bold;">Carregando...</span></p>
+        <div style="margin-top: 12px;">
+            <input type="text" id="idAmigo" placeholder="Cole o ID do seu amigo">
+            <button onclick="conectarAoAmigo()">Conectar Online</button>
+        </div>
+        <div class="status" id="statusConexao">Aguardando ID...</div>
+        
+        <button id="btnVideo" class="btn-call" onclick="alternarVideoChamada()">Iniciar Vídeo Chamada 📹</button>
+
+        <div class="video-container">
+            <div class="video-box" id="boxMeuVideo">
+                <video id="meuVideo" autoplay muted playsinline></video>
+                <div class="video-label">Você</div>
+            </div>
+            <div class="video-box" id="boxVideoAmigo">
+                <video id="videoAmigo" autoplay playsinline></video>
+                <div class="video-label">Amigo</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="game-layout">
+        <div class="tela-jogo">
+            <div class="player" id="meuPlayer">EU</div>
+            <div class="player" id="playerAmigo">ELE</div>
+        </div>
+
+        <div class="chat-box">
+            <div class="messages" id="chatMensagens">
+                <div class="msg other" style="background: transparent; color: #888; align-self: center;">Conecte-se para jogar</div>
+            </div>
+            <div class="chat-input-area">
+                <input type="text" id="textoMensagem" placeholder="Digite no chat..." onkeypress="checarEnter(event)" disabled>
+                <button onclick="enviarMensagemChat()" style="padding: 8px 15px;">➡️</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="controles">
+        <button onclick="moverPlayer(0, -30)">⬆️ W</button>
+        <button onclick="moverPlayer(0, 30)">⬇️ S</button>
+        <button onclick="moverPlayer(-30, 0)">⬅️ A</button>
+        <button onclick="moverPlayer(30, 0)">➡️ D</button>
+    </div>
+
+    <script>
+        const peer = new Peer();
+        let conexaoDados = null; 
+        let chamadaVideo = null;   
+        let minhaStreamMidia = null; 
+        let minhaPosicao = { x: 50, y: 160 };
+
+        peer.on('open', (id) => {
+            document.getElementById('meuId').innerText = id;
+            document.getElementById('statusConexao').innerText = "Pronto para conectar!";
+        });
+
+        peer.on('connection', (conn) => {
+            conexaoDados = conn;
+            configurarEventosDados();
+        });
+
+        peer.on('call', async (call) => {
+            chamadaVideo = call;
+            minhaStreamMidia = await obterMidiaComFiltro();
+            
+            document.getElementById('meuVideo').srcObject = minhaStreamMidia;
+            document.getElementById('boxMeuVideo').style.display = 'block';
+            
+            chamadaVideo.answer(minhaStreamMidia);
+            
+            chamadaVideo.on('stream', (streamAmigo) => {
+                document.getElementById('videoAmigo').srcObject = streamAmigo;
+                document.getElementById('boxVideoAmigo').style.display = 'block';
+                atualizarBotaoVideo(true);
+            });
+        });
+
+        // NOVA FUNÇÃO: CONFIGURA O MICROFONE PARA IGNORAR BARULHOS EXTERNOS E ECO
+        async function obterMidiaComFiltro() {
+            return await navigator.mediaDevices.getUserMedia({
+                video: true,
+                audio: {
+                    echoCancellation: true, // CANCELAMENTO DE ECO (bloqueia o som do próprio celular)
+                    noiseSuppression: true, // SUPRESSÃO DE RUÍDO (abafa chiados e barulho de fundo)
+                    autoGainControl: true   // CONTROLE AUTOMÁTICO DE GANHO (ajusta o volume da voz)
+                }
+            });
+        }
+
+        function conectarAoAmigo() {
+            const idDoAmigo = document.getElementById('idAmigo').value.trim();
+            if(!idDoAmigo) return;
+            conexaoDados = peer.connect(idDoAmigo);
+            configurarEventosDados();
+        }
+
+        function configurarEventosDados() {
+            conexaoDados.on('open', () => {
+                document.getElementById('statusConexao').innerText = "🎮 CONECTADOS ONLINE!";
+                document.getElementById('statusConexao').style.color = "#00ff88";
+                document.getElementById('textoMensagem').disabled = false;
+                document.getElementById('playerAmigo').style.display = 'flex';
+                document.getElementById('btnVideo').style.display = 'inline-block';
+                enviarDados({ tipo: 'movimento', x: minhaPosicao.x, y: minhaPosicao.y });
+            });
+
+            conexaoDados.on('data', (dados) => {
+                if (dados.tipo === 'chat') receberMensagemChat(dados.texto);
+                if (dados.tipo === 'movimento') {
+                    const b = document.getElementById('playerAmigo');
+                    b.style.left = dados.x + "px";
+                    b.style.top = dados.y + "px";
+                }
+            });
+        }
+
+        async function alternarVideoChamada() {
+            if (chamadaVideo && chamadaVideo.open) {
+                chamadaVideo.close();
+                if (minhaStreamMidia) minhaStreamMidia.getTracks().forEach(track => track.stop());
+                document.getElementById('boxMeuVideo').style.display = 'none';
+                document.getElementById('boxVideoAmigo').style.display = 'none';
+                atualizarBotaoVideo(false);
+                return;
+            }
+
+            try {
+                // Chama a função com os filtros avançados de voz ativos
+                minhaStreamMidia = await obterMidiaComFiltro();
+                
+                document.getElementById('meuVideo').srcObject = minhaStreamMidia;
+                document.getElementById('boxMeuVideo').style.display = 'block';
+                
+                chamadaVideo = peer.call(conexaoDados.peer, minhaStreamMidia);
+                
+                chamadaVideo.on('stream', (streamAmigo) => {
+                    document.getElementById('videoAmigo').srcObject = streamAmigo;
+                    document.getElementById('boxVideoAmigo').style.display = 'block';
+                    atualizarBotaoVideo(true);
+                });
+            } catch (err) {
+                alert("Erro ao acessar mídia.");
+                console.error(err);
+            }
+        }
+
+        function atualizarBotaoVideo(emChamada) {
+            const btn = document.getElementById('btnVideo');
+            if (emChamada) {
+                btn.innerText = "Desligar Câmera ✖️";
+                btn.classList.add('call-active');
+                setTimeout(() => { activarModoFlutuante(); }, 1000);
+            } else {
+                btn.innerText = "Iniciar Vídeo Chamada 📹";
+                btn.classList.remove('call-active');
+                if (document.pictureInPictureElement) document.exitPictureInPicture();
+            }
+        }
+
+        async function activarModoFlutuante() {
+            const videoAmigo = document.getElementById('videoAmigo');
+            try {
+                if (document.pictureInPictureEnabled && !document.pictureInPictureElement) {
+                    await videoAmigo.requestPictureInPicture();
+                }
+            } catch (error) { console.log("Aguardando vídeo..."); }
+        }
+
+        function enviarDados(dados) { if(conexaoDados && conexaoDados.open) conexaoDados.send(dados); }
+
+        function enviarMensagemChat() {
+            const input = document.getElementById('textoMensagem');
+            const txt = input.value.trim();
+            if(!txt) return;
+            enviarDados({ tipo: 'chat', texto: txt });
+            const area = document.getElementById('chatMensagens');
+            const div = document.createElement('div');
+            div.className = "msg me";
+            div.innerText = txt;
+            area.appendChild(div);
+            input.value = '';
+            area.scrollTop = area.scrollHeight;
+        }
+
+        function receberMensagemChat(texto) {
+            const area = document.getElementById('chatMensagens');
+            const div = document.createElement('div');
+            div.className = "msg other";
+            div.innerText = texto;
+            area.appendChild(div);
+            area.scrollTop = area.scrollHeight;
+        }
+
+        function checarEnter(e) { if(e.key === 'Enter') enviarMensagemChat(); }
+
+        function moverPlayer(dx, dy) {
+            minhaPosicao.x += dx; minhaPosicao.y += dy;
+            if(minhaPosicao.x < 0) minhaPosicao.x = 0;
+            if(minhaPosicao.y < 0) minhaPosicao.y = 0;
+            if(minhaPosicao.x > 450) minhaPosicao.x = 450;
+            if(minhaPosicao.y > 330) minhaPosicao.y = 330;
+            const meuBoneco = document.getElementById('meuPlayer');
+            meuBoneco.style.left = minhaPosicao.x + "px";
+            meuBoneco.style.top = minhaPosicao.y + "px";
+            enviarDados({ tipo: 'movimento', x: minhaPosicao.x, y: minhaPosicao.y });
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if(document.activeElement === document.getElementById('textoMensagem')) return;
+            if(e.key === 'ArrowUp' || e.key === 'w') moverPlayer(0, -15);
+            if(e.key === 'ArrowDown' || e.key === 's') moverPlayer(0, 15);
+            if(e.key === 'ArrowLeft' || e.key === 'a') moverPlayer(-15, 0);
+            if(e.key === 'ArrowRight' || e.key === 'd') moverPlayer(15, 0);
+        });
+    </script>
+</body>
+              </html>
